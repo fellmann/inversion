@@ -2,18 +2,39 @@
 
 3D-Visualisierung der ICON-D2-Wolkenschichten (DWD) um einen frei wählbaren Ort (Standard: Freiburg),
 20 × 20 km, mit Gelände und Zeitstrahl.
-Backend PHP (≥ 8.1, curl, zlib; `bzip2` im PATH oder PHP-bz2), Frontend statisch (three.js via CDN).
+Backend Go (keine Go-Abhängigkeiten, bzip2 über die C-Bibliothek libbz2), Frontend statisch (three.js via CDN).
 
 ## Start
-    docker compose up          # Image php:apache, http://localhost:8080
-    # oder ohne Docker:
-    php -S localhost:8080 -t public
+    docker compose up -d --build      # http://localhost:8080
+    # oder ohne Docker (Go ≥ 1.26; mit gcc und libbz2, sonst CGO_ENABLED=0 mit langsamerem bzip2), im Projektordner:
+    PUBLIC_DIR=../public go -C server run .
 
-Ein manueller Build ist nicht nötig: Beim ersten Aufruf lädt der Server den aktuellen ICON-D2-Lauf im Hintergrund
-(ca. 1–3 min, ~150 MB Cache), das Frontend zeigt den Fortschritt. Danach prüft jeder Aufruf höchstens alle
-10 Minuten, ob ein neuer Lauf vorliegt, und lädt ihn bei Bedarf im Hintergrund; bis dahin wird der alte Lauf angezeigt
-(mit Statusanzeige in der UI). Alte Daten werden nach erfolgreichem Update gelöscht.
-Optional: `php bin/update.php` füllt den Cache manuell (`INVERSION_CACHE=/pfad` ändert das Cache-Verzeichnis).
+Beim ersten Aufruf lädt der Server den aktuellen ICON-D2-Lauf im Hintergrund, das Frontend zeigt den Fortschritt.
+Danach prüft ein Aufruf höchstens alle 10 Minuten, ob ein neuer Lauf vorliegt oder weitere Stunden nötig sind; bis
+dahin werden die vorhandenen Daten angezeigt (mit Statusanzeige in der UI). Ohne Aufrufe wird nichts geladen.
+Alte Daten werden nach erfolgreichem Update gelöscht.
+
+**Zeitraum:** bis zum nächsten Tag 15 Uhr (Europe/Berlin), mindestens 24 h ab jetzt (plus 3 h Reserve bis zum
+nächsten Lauf), maximal die 48 h des Modells. Die Zeitleiste beginnt beim Start des Modelllaufs. Wächst der Bedarf
+(z. B. nach Mitternacht), werden nur die fehlenden Stunden nachgeladen.
+
+### Hinter Caddy (unter `/inversion`)
+Caddy und der Dienst im selben Docker-Netz:
+
+    redir /inversion /inversion/ 308
+    handle_path /inversion/* {
+        encode zstd gzip
+        reverse_proxy inversion:8080
+    }
+
+Dann ist die Portfreigabe `ports:` in `docker-compose.yml` nicht nötig.
+
+### Umgebungsvariablen
+`ADDR` (`:8080`), `CACHE_DIR` (`cache`, im Container `/data`), `PUBLIC_DIR` (`public`), `TIMEZONE` (`Europe/Berlin`),
+`PARALLEL` (gleichzeitige Downloads, 8), `DWD_BASE`, `DEM_URL`.
+
+### Tests
+    go -C server test ./...           # ohne Netz; der Pipeline-Test braucht `bzip2` im PATH
 
 ## Ortsauswahl
 Oben links: Suchfeld (Open-Meteo-Geocoding) und Button „Aktueller Standort". Der Ort steht in der URL
@@ -21,20 +42,19 @@ Oben links: Suchfeld (Open-Meteo-Geocoding) und Button „Aktueller Standort". D
 werden mit einer Meldung abgelehnt. Marker (Orte, Gipfel, Täler) erscheinen nur, wenn sie im Kartenbereich liegen.
 
 ## Datenhaltung
-Der letzte Lauf wird für das **gesamte** Modellgebiet kompakt zwischengespeichert (je Schicht und Stunde 1 Byte pro
-Gitterpunkt, deflate, ~50 MB; dazu einmalig die Schichthöhen `hhl`). Das Zwischenformat für einen Ort wird erst bei der
-Anfrage daraus berechnet (~1,5 s) und pro Ort/Lauf gecacht (`cache/loc/`, max. 40 Orte). Ein Vorberechnen des
-Zwischenformats für alle Orte wäre mit ~1,3 Mrd. Werten deutlich größer.
-Zusätzlich je Stunde drei 2D-Felder (`t_2m`, `tot_prec`, `snow_gsp`, 16-Bit-Rohdaten, ~50 MB).
+Der letzte Lauf wird für das **gesamte** Modellgebiet kompakt zwischengespeichert: je Schicht und Stunde 1 Byte pro
+Gitterpunkt, je Stunde drei 2D-Felder (`t_2m`, `tot_prec`, `snow_gsp`, gepackte Rohdaten), alles deflate; dazu
+einmalig die Schichthöhen `hhl`. Der Platzbedarf wächst mit der Zahl der Stunden. Das Zwischenformat für einen Ort wird
+erst bei der Anfrage daraus berechnet (~1 s) und pro Ort/Lauf gecacht (`loc/`, max. 40 Orte).
 
 ## Aufbau
-- `src/config.php` – Standardort, Gebiet (±10 km), Zellgröße, Vorhersagestunden, Höhenlimit
-- `src/CloudBuilder.php` – lädt `clc` (je Modellschicht), `hhl` und die 2D-Felder vom DWD (regular-lat-lon, GRIB2, bzip2) und speichert den Lauf
-- `src/Grib2.php` – eigener GRIB2-Decoder (Simple Packing, Bitmap)
-- `src/LocationBuilder.php` – schneidet das Gebiet um den Ort aus und interpoliert auf ein 1-km-Raster
-- `src/CloudService.php` – Lauf-/Ortscache, Prüfung auf neuen Lauf, Hintergrund-Build mit Lock
-- `src/Terrain.php` – Gelände 100 m aus Terrarium-DEM-Kacheln (eigener PNG-Decoder), pro Ort gecacht
-- `public/api/clouds.php?lat=&lon=`, `terrain.php?lat=&lon=`, `status.php` – JSON-Endpunkte
+- `server/main.go` – Konfiguration, HTTP-API, statische Dateien, Ortscache
+- `server/update.go` – Prüfung auf neuen Lauf, Zeitraum, Download (`clc`, `hhl`, 2D-Felder), Aufräumen
+- `server/grib.go` – eigener GRIB2-Decoder (Simple Packing, Bitmap, konstante Felder)
+- `server/store.go` – Dateiformat des Laufcaches
+- `server/location.go` – schneidet das Gebiet um den Ort aus und interpoliert auf ein 1-km-Raster
+- `server/terrain.go` – Gelände 100 m aus Terrarium-DEM-Kacheln
+- API: `api/clouds?lat=&lon=`, `api/terrain?lat=&lon=`, `api/status`
 - `public/place.js` – Ortssuche; `public/app.js` – 3D-Szene
 
 ## Zwischenformat (`cloud3d/1`)

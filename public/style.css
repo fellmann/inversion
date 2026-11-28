@@ -47,7 +47,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fb4d6; fon
 #placelist li small { opacity: .65; font-size: 11px; }
 #placelist li:hover, #placelist li.active { background: rgba(90, 169, 255, .3); }
 #placemsg { margin-top: 4px; padding: 4px 12px; border-radius: 12px; background: var(--panel); font-size: 12px; }
-@media (max-width: 700px) { #update { top: 58px; } }
+@media (max-width: 1100px) { #update { top: 70px; } }
 
 /* Kompass */
 #compass { position: fixed; top: 12px; right: 12px; width: 48px; height: 48px; z-index: 4; pointer-events: none; }

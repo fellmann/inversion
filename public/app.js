@@ -27,9 +27,9 @@ document.title = `Wolken 3D – ${place.name}`;
 const qs = `?lat=${place.lat}&lon=${place.lon}`;
 
 const [terrain, clouds] = await Promise.all([
-  loadJSON('api/terrain.php' + qs),
-  loadJSON('api/clouds.php' + qs, s => setLoading(s.total
-    ? `Server lädt ICON-D2 … ${s.done} / ${s.total} Dateien`
+  loadJSON('api/terrain' + qs),
+  loadJSON('api/clouds' + qs, s => setLoading(s.state === 'error' ? `Server: ${s.message} (neuer Versuch folgt)`
+    : s.total ? `Server lädt ICON-D2 … ${s.done} / ${s.total} Dateien`
     : 'Server lädt ICON-D2 …')),
 ]).catch(e => { setLoading(e.message + ' Bitte oben einen anderen Ort wählen.'); throw e; });
 $('loading').classList.add('hidden');
@@ -545,13 +545,14 @@ renderer.setAnimationLoop(() => {
 });
 
 // ---------------------------------------------------------------- Update-Status
-// Der Server liefert zunächst den alten Lauf und lädt einen neuen im Hintergrund; das zeigen wir an.
+// Der Server liefert zunächst die vorhandenen Daten und lädt neue (neuer Lauf oder weitere Stunden) im Hintergrund.
 const upd = $('update');
 const shownRun = clouds.run.replace(/[-:TZ]/g, '').slice(0, 10); // YYYYMMDDHH
+const shownSteps = clouds.times.length - 1;
 // ?simulate=update: spielt den Ablauf "Update läuft -> neuer Lauf verfügbar" ohne Server nach (ca. 15 s)
 const simStart = new URLSearchParams(location.search).get('simulate') === 'update' ? Date.now() : null;
 async function fetchStatus() {
-  if (simStart === null) return (await fetch('api/status.php', { cache: 'no-store' })).json();
+  if (simStart === null) return (await fetch('api/status', { cache: 'no-store' })).json();
   const p = Math.min(1, (Date.now() - simStart) / 15000);
   return p < 1 ? { state: 'running', run: 'sim', done: Math.round(p * 1400), total: 1400 } : { state: 'idle', run: 'sim' };
 }
@@ -562,19 +563,19 @@ async function pollStatus() {
     if (st.state === 'running') {
       delay = simStart === null ? 3000 : 500;
       upd.hidden = false;
-      upd.replaceChildren(`Neuer Modelllauf wird geladen … ${st.done} / ${st.total}`);
+      upd.replaceChildren(`Neue Wetterdaten werden geladen … ${st.done} / ${st.total}`);
       const bar = document.createElement('progress');
       bar.max = st.total || 1; bar.value = st.done || 0;
       upd.append(bar);
     } else if (st.state === 'error') {
       upd.hidden = false;
       upd.textContent = 'Aktualisierung fehlgeschlagen: ' + st.message;
-    } else if (st.run && st.run !== shownRun) {
+    } else if (st.run && (st.run !== shownRun || st.steps > shownSteps)) {
       upd.hidden = false;
       const btn = document.createElement('button');
       btn.textContent = 'Neu laden';
       btn.onclick = () => location.reload();
-      upd.replaceChildren('Neuer Modelllauf verfügbar ', btn);
+      upd.replaceChildren('Neue Wetterdaten verfügbar ', btn);
       return; // fertig, kein weiteres Polling nötig
     } else {
       upd.hidden = true;
