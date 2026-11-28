@@ -33,7 +33,7 @@ class Grib2
     }
 
     /**
-     * @return array{grid:array,template:int,R:float,E:int,D:int,bits:int,bitmap:?string,data:string}
+     * @return array{grid:array,count:int,template:int,R:float,E:int,D:int,bits:int,bitmap:?string,data:string}
      *   grid: lat0, lon0 (Grad, Ostrichtung 0..360), dlat, dlon, ni, nj; Scanmodus 64 (West->Ost, Süd->Nord)
      *   bitmap: Bit je Gitterpunkt (1 = Wert vorhanden) oder null; data: nur Werte der gesetzten Punkte
      */
@@ -55,6 +55,7 @@ class Grib2
             'grid' => ['lat0' => $la1, 'lon0' => $lo1, 'ni' => $ni, 'nj' => $nj,
                 'dlat' => ($la2 - $la1) / ($nj - 1),
                 'dlon' => fmod($lo2 - $lo1 + 360, 360) / ($ni - 1)],
+            'count' => unpack('N', substr($s5, 5, 4))[1], // Anzahl gepackter Werte
             'template' => unpack('n', substr($s5, 9, 2))[1],
             'R' => unpack('G', substr($s5, 11, 4))[1],
             'E' => self::sm16(unpack('n', substr($s5, 15, 2))[1]),
@@ -103,8 +104,12 @@ class Grib2
      */
     public static function percentBytes(array $p): string
     {
-        if ($p['template'] !== 0 || $p['bits'] !== 16) {
-            throw new RuntimeException('Nur 16-Bit-Simple-Packing unterstützt');
+        if ($p['template'] !== 0 || !in_array($p['bits'], [0, 16], true)) {
+            throw new RuntimeException("Nur 16-Bit-Simple-Packing unterstützt (Template {$p['template']}, {$p['bits']} Bit)");
+        }
+        // bits = 0: konstantes Feld ohne Datenwerte, z. B. eine Schicht, die im ganzen Gebiet wolkenfrei ist
+        if ($p['bits'] === 0) {
+            return str_repeat(chr(max(0, min(100, (int)round(self::value($p, 0))))), $p['count']);
         }
         $tbl = [];
         for ($h = 0; $h < 256; $h++) {

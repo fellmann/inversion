@@ -353,6 +353,7 @@ if (surf) {
   $('showtemp').addEventListener('change', syncVisible);
   $('showprecip').addEventListener('change', syncVisible);
   layoutTemps();
+  tempGroup.visible = tempOn();
   rain.obj.visible = snow.obj.visible = precipOn();
 } else {
   $('wxopts').hidden = true;
